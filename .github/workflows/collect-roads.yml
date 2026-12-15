@@ -1,21 +1,54 @@
 
-name: Touring Road Collector
-
+name: Touring Road Collector V11
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {region: hokkaido, quota: 100}
+          - {region: tohoku, quota: 120}
+          - {region: kanto, quota: 200}
+          - {region: chubu, quota: 190}
+          - {region: kansai, quota: 80}
+          - {region: chugoku, quota: 60}
+          - {region: shikoku, quota: 60}
+          - {region: kyushu, quota: 90}
     steps:
-      - name: Download Hokkaido OSM
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y osmium-tool
+      - run: pip install osmium
+      - name: Download and filter
         run: |
-          curl -4 -fL \
+          curl -4 -fL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 1800 https://download.geofabrik.de/asia/japan/${{ matrix.region }}-latest.osm.pbf -o region.pbf
+          osmium tags-filter region.pbf w/highway=primary,secondary,tertiary,unclassified -o roads.pbf
+      - name: Generate candidates
+        run: python extract_roads.py roads.pbf ${{ matrix.region }} ${{ matrix.quota }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roads-${{ matrix.region }}
+          path: candidates-*.json
+  combine:
+    needs: collect
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: roads-*
+          merge-multiple: true
+      - run: |
+          python -c 'import glob,json; a=[r for p in sorted(glob.glob("candidates-*.json")) for r in json.load(open(p))]; json.dump({"source":"OpenStreetMap contributors, ODbL","candidates":a,"eligible":[]},open("roads-review.json","w"),ensure_ascii=False)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nationwide-road-review
+          path: roads-review.json
             --retry 5 \
             --retry-all-errors \
             --retry-delay 10 \
