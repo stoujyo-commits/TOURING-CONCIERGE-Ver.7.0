@@ -15,7 +15,12 @@ jobs:
     steps:
       - name: Download Hokkaido OSM
         run: |
-          curl -fL --retry 3 --max-time 900 \
+          curl -4 -fL \
+            --retry 5 \
+            --retry-all-errors \
+            --retry-delay 10 \
+            --connect-timeout 30 \
+            --max-time 900 \
             https://download.geofabrik.de/asia/japan/hokkaido-latest.osm.pbf \
             -o hokkaido.osm.pbf
           ls -lh hokkaido.osm.pbf
