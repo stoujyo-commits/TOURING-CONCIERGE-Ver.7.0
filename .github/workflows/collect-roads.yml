@@ -1,0 +1,40 @@
+
+name: Touring Road Collector
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Download Hokkaido OSM
+        run: |
+          curl -fL --retry 3 --max-time 900 \
+            https://download.geofabrik.de/asia/japan/hokkaido-latest.osm.pbf \
+            -o hokkaido.osm.pbf
+          ls -lh hokkaido.osm.pbf
+
+      - name: Install Osmium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool
+
+      - name: Extract roads
+        run: |
+          osmium tags-filter hokkaido.osm.pbf \
+            w/highway=primary,secondary,tertiary \
+            -o roads.osm.pbf
+          osmium fileinfo roads.osm.pbf
+
+      - name: Upload road data
+        uses: actions/upload-artifact@v4
+        with:
+          name: hokkaido-roads
+          path: roads.osm.pbf
+          retention-days: 3
