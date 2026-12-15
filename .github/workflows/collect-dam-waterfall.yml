@@ -1,0 +1,63 @@
+name: Collect nationwide dams and waterfalls
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y osmium-tool
+      - name: Collect regional data
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p raw output
+          for region in hokkaido tohoku kanto chubu kansai chugoku shikoku kyushu; do
+            curl --fail --location --retry 3 "https://download.geofabrik.de/asia/japan/${region}-latest.osm.pbf" -o raw/region.pbf
+            osmium tags-filter raw/region.pbf nwr/waterway=dam,waterfall nwr/man_made=dam nwr/natural=waterfall -o raw/filtered.pbf --overwrite
+            osmium export raw/filtered.pbf -f geojsonseq --add-unique-id=type_id -o "raw/${region}.geojsonseq" --overwrite
+            rm raw/region.pbf raw/filtered.pbf
+          done
+          python3 - <<'PY'
+          import json,csv,glob,math,collections
+          rows={}
+          def coords(x):
+              if isinstance(x,list) and len(x)>=2 and isinstance(x[0],(int,float)) and isinstance(x[1],(int,float)):
+                  yield x[:2]
+              elif isinstance(x,list):
+                  for a in x: yield from coords(a)
+          for path in sorted(glob.glob('raw/*.geojsonseq')):
+              region=path.split('/')[-1].split('.')[0]
+              with open(path) as f:
+                  for line in f:
+                      if not line.strip(): continue
+                      obj=json.loads(line.lstrip('\x1e'))
+                      p=obj.get('properties',{}); name=(p.get('name:ja') or p.get('name') or '').strip()
+                      cat='滝' if p.get('waterway')=='waterfall' or p.get('natural')=='waterfall' else 'ダム' if p.get('waterway')=='dam' or p.get('man_made')=='dam' else ''
+                      if not name or not cat: continue
+                      pts=list(coords((obj.get('geometry') or {}).get('coordinates',[])))
+                      if not pts: continue
+                      lon,lat=map(lambda a:sum(a)/len(a),zip(*pts))
+                      if not (20<=lat<=46 and 122<=lon<=154): continue
+                      flags=[k+'='+str(p[k]) for k in ('access','vehicle','motor_vehicle','motorcycle') if p.get(k) in ('no','private','customers','permit')]
+                      flags += [k+'='+str(v) for k,v in p.items() if k.endswith(':conditional') and k.split(':')[0] in ('access','vehicle','motor_vehicle','motorcycle')]
+                      oid=str(obj.get('id') or '')
+                      key=oid or (cat,name,round(lat,5),round(lon,5))
+                      rows[key]={'name':name,'category':cat,'region':region,'lat':round(lat,7),'lon':round(lon,7),'osm_id':oid,'geometry_type':obj['geometry']['type'],'status':'hold_access' if flags else 'pending_review','flags':';'.join(flags),'tags':json.dumps(p,ensure_ascii=False),'source':'OpenStreetMap contributors','navigation_query':name,'eligible':False}
+          data=sorted(rows.values(),key=lambda r:(r['category'],r['region'],r['name']))
+          fields=['name','category','region','lat','lon','osm_id','geometry_type','status','flags','tags','source','navigation_query','eligible']
+          with open('output/dam-waterfall.csv','w',encoding='utf-8-sig',newline='') as f:
+              w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(data)
+          counts=collections.Counter(r['category'] for r in data)
+          with open('output/summary.json','w') as f: json.dump({'total':len(data),'categories':dict(counts),'held':sum(r['status']=='hold_access' for r in data),'eligible':0},f,ensure_ascii=False,indent=2)
+          print(counts)
+          if not data: raise SystemExit('No candidates collected')
+          PY
+          printf 'Source: OpenStreetMap contributors, ODbL 1.0\nhttps://www.openstreetmap.org/copyright\nGeometry coordinates are approximate resource locations, not verified road access points.\n' > output/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nationwide-dam-waterfall
+          path: output/
