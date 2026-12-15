@@ -1,0 +1,56 @@
+name: Collect local food candidates
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y osmium-tool
+      - name: Extract regional food candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p raw output
+          for region in hokkaido tohoku kanto chubu kansai chugoku shikoku kyushu; do
+            curl -fL --retry 3 "https://download.geofabrik.de/asia/japan/${region}-latest.osm.pbf" -o raw/region.pbf
+            osmium tags-filter raw/region.pbf nwr/amenity=restaurant,cafe,fast_food nwr/shop=confectionery -o raw/food.pbf --overwrite
+            osmium export raw/food.pbf -f geojsonseq --add-unique-id=type_id -o "raw/${region}.jsonl" --overwrite
+            rm raw/region.pbf raw/food.pbf
+          done
+          python3 - <<'PY'
+          import json,csv,glob,re,collections
+          dishes='勝浦タンタンメン|竹岡式ラーメン|なめろう|さんが焼き|ほうとう|吉田のうどん|富士宮やきそば|浜松餃子|宇都宮餃子|佐野ラーメン|喜多方ラーメン|白河ラーメン|わらじカツ|みそポテト|焼きまんじゅう|おきりこみ|へぎそば|タレカツ|きりたんぽ|せんべい汁|はらこ飯|油麩丼|盛岡冷麺|わんこそば|じゃじゃ麺|稲庭うどん|横手やきそば|石狩鍋|ジンギスカン|豚丼|スープカレー|室蘭やきとり|美唄やきとり|伊勢うどん|味噌煮込みうどん|ひつまぶし|きしめん|近江ちゃんぽん|出石そば|明石焼き|柿の葉寿司|三輪そうめん|出雲そば|津山ホルモンうどん|瓦そば|尾道ラーメン|讃岐うどん|徳島ラーメン|鯛めし|鍋焼きラーメン|博多ラーメン|長崎ちゃんぽん|皿うどん|佐世保バーガー|だご汁|太平燕|とり天|チキン南蛮|冷や汁|鹿児島ラーメン|沖縄そば|ソーキそば|タコライス|ライダーズカフェ'.split('|')
+          def points(x):
+              if isinstance(x,list) and len(x)>=2 and all(isinstance(v,(int,float)) for v in x[:2]): yield x[:2]
+              elif isinstance(x,list):
+                  for y in x: yield from points(y)
+          rows={}
+          for path in sorted(glob.glob('raw/*.jsonl')):
+              for line in open(path):
+                  if not line.strip(): continue
+                  o=json.loads(line.lstrip('\x1e')); p=o.get('properties',{}); n=p.get('name:ja') or p.get('name') or ''
+                  if not n or p.get('access') in ('private','no') or p.get('disused')=='yes': continue
+                  evidence=' '.join(str(p.get(k,'')) for k in ('name','name:ja','cuisine','description','speciality','specialty'))
+                  matches=[d for d in dishes if d in evidence]
+                  if not matches: continue
+                  pts=list(points((o.get('geometry') or {}).get('coordinates',[])))
+                  if not pts: continue
+                  lon,lat=[sum(a)/len(a) for a in zip(*pts)]
+                  if not (20<=lat<=46 and 122<=lon<=154): continue
+                  address=''.join(str(p.get('addr:'+k,'')) for k in ('province','prefecture','city','ward','suburb','quarter','neighbourhood','street','housenumber'))
+                  address=p.get('addr:full') or address
+                  oid=str(o.get('id') or '')
+                  rows[oid or (n,round(lat,5),round(lon,5))]=dict(name=n,address=address,lat=round(lat,7),lon=round(lon,7),dish=';'.join(matches),region=path.split('/')[-1].split('.')[0],osm_id=oid,evidence=evidence,website=p.get('website') or p.get('contact:website') or '',status='pending_menu_review' if address else 'pending_address_and_menu_review',eligible=False)
+          fields=['name','address','lat','lon','dish','region','osm_id','evidence','website','status','eligible']
+          with open('output/local-food.csv','w',encoding='utf-8-sig',newline='') as f:
+              w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rows.values())
+          with open('output/summary.json','w') as f: json.dump(dict(total=len(rows),with_address=sum(bool(r['address']) for r in rows.values()),eligible=0,regions=collections.Counter(r['region'] for r in rows.values())),f,ensure_ascii=False,indent=2)
+          PY
+          printf 'OpenStreetMap contributors, ODbL 1.0\nhttps://www.openstreetmap.org/copyright\nKeyword matches are candidates, not confirmed menus. Missing addresses remain blank.\n' > output/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nationwide-local-food
+          path: output/
