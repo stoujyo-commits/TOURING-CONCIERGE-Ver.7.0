@@ -1,6 +1,5 @@
-
 name: Touring Road Collector V11
-on:
+'on':
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,28 +12,45 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - {region: hokkaido, quota: 100}
-          - {region: tohoku, quota: 120}
-          - {region: kanto, quota: 200}
-          - {region: chubu, quota: 190}
-          - {region: kansai, quota: 80}
-          - {region: chugoku, quota: 60}
-          - {region: shikoku, quota: 60}
-          - {region: kyushu, quota: 90}
+          - region: hokkaido
+            quota: 100
+          - region: tohoku
+            quota: 120
+          - region: kanto
+            quota: 200
+          - region: chubu
+            quota: 190
+          - region: kansai
+            quota: 80
+          - region: chugoku
+            quota: 60
+          - region: shikoku
+            quota: 60
+          - region: kyushu
+            quota: 90
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y osmium-tool
-      - run: pip install osmium
-      - name: Download and filter
+      - name: Install tools
         run: |
-          curl -4 -fL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 1800 https://download.geofabrik.de/asia/japan/${{ matrix.region }}-latest.osm.pbf -o region.pbf
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool
+          python -m pip install osmium
+      - name: Download roads
+        env:
+          REGION: ${{ matrix.region }}
+        run: |
+          curl -4 -fL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 1800 "https://download.geofabrik.de/asia/japan/${REGION}-latest.osm.pbf" -o region.pbf
           osmium tags-filter region.pbf w/highway=primary,secondary,tertiary,unclassified -o roads.pbf
-      - name: Generate candidates
-        run: python extract_roads.py roads.pbf ${{ matrix.region }} ${{ matrix.quota }}
+      - name: Extract candidates
+        env:
+          REGION: ${{ matrix.region }}
+          QUOTA: ${{ matrix.quota }}
+        run: python extract_roads.py roads.pbf "$REGION" "$QUOTA"
       - uses: actions/upload-artifact@v4
         with:
           name: roads-${{ matrix.region }}
           path: candidates-*.json
+          if-no-files-found: error
   combine:
     needs: collect
     runs-on: ubuntu-latest
@@ -43,36 +59,20 @@ jobs:
         with:
           pattern: roads-*
           merge-multiple: true
-      - run: |
-          python -c 'import glob,json; a=[r for p in sorted(glob.glob("candidates-*.json")) for r in json.load(open(p))]; json.dump({"source":"OpenStreetMap contributors, ODbL","candidates":a,"eligible":[]},open("roads-review.json","w"),ensure_ascii=False)'
+      - name: Combine candidates
+        run: |
+          python - <<'PY'
+          import glob
+          import json
+          candidates = []
+          for path in sorted(glob.glob('candidates-*.json')):
+              with open(path) as f:
+                  candidates.extend(json.load(f))
+          with open('roads-review.json', 'w') as f:
+              json.dump(dict(source='OpenStreetMap contributors, ODbL', candidates=candidates, eligible=[]), f, ensure_ascii=False)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: nationwide-road-review
           path: roads-review.json
-            --retry 5 \
-            --retry-all-errors \
-            --retry-delay 10 \
-            --connect-timeout 30 \
-            --max-time 900 \
-            https://download.geofabrik.de/asia/japan/hokkaido-latest.osm.pbf \
-            -o hokkaido.osm.pbf
-          ls -lh hokkaido.osm.pbf
-
-      - name: Install Osmium
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y osmium-tool
-
-      - name: Extract roads
-        run: |
-          osmium tags-filter hokkaido.osm.pbf \
-            w/highway=primary,secondary,tertiary \
-            -o roads.osm.pbf
-          osmium fileinfo roads.osm.pbf
-
-      - name: Upload road data
-        uses: actions/upload-artifact@v4
-        with:
-          name: hokkaido-roads
-          path: roads.osm.pbf
-          retention-days: 3
+          if-no-files-found: error
