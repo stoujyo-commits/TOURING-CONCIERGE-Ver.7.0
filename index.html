@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#171b18">
-<title>TOURING CONCIERGE V12.6 | ツーリングコンシェルジュ</title>
+<title>TOURING CONCIERGE V12.7 | ツーリングコンシェルジュ</title>
 <style>
 :root{--bg:#171b18;--panel:#202720;--panel2:#262e27;--gold:#c5a66a;--gold2:#e2cb98;--cream:#f0eadc;--muted:#a9ad9f;--line:#42483e;--green:#64745b;--red:#c98270}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -15%,#394238 0%,#202720 38%,#141815 78%);color:var(--cream);font-family:-apple-system,BlinkMacSystemFont,"Noto Sans JP","Yu Gothic",sans-serif;min-height:100vh}
@@ -96,13 +96,13 @@
 #sayAffinity .affinity-inner{display:grid;gap:8px;padding:9px 0 4px;border-top:1px solid #6d786266;line-height:1.65}
 #sayAffinity .affinity-label{display:flex;align-items:center;gap:7px;margin:0;color:#e0dacb;font-size:12px}
 #sayAffinity input[type=checkbox]{width:auto;accent-color:var(--gold2)}
-#affinityStages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#affinityStages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
 .affinity-step{min-width:0;padding:7px 3px;border:1px solid #64745b66;border-radius:5px;color:#afb9af;text-align:center;line-height:1.45;font-size:11px;overflow-wrap:anywhere}
 .affinity-step.current{border-color:var(--gold2);color:#f3e0b3;background:#31463a;font-weight:700}
 .affinity-step.unlocked:not(.current){border-color:#8e9b7c;color:#d3d7bc}
 .affinity-step .affinity-day{display:block;font-size:10px;margin-top:2px;font-weight:400}
 #affinityReset{justify-self:start;min-height:36px;padding:7px 10px;border:1px solid #6d7862;border-radius:5px;background:#20352b;color:var(--cream);font-size:12px;cursor:pointer}
-#affinityReset:disabled{opacity:.5}
+#affinityReset:disabled,#rigTry:disabled,#seasonChoice:disabled{opacity:.65;cursor:not-allowed}
 #affinityNotice:empty{display:none}
 #affinityNotice{position:relative;z-index:1;font-size:11px;line-height:1.6;color:var(--gold2);margin-top:4px}
 @media(max-width:360px){#affinityStages{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -218,7 +218,7 @@
     <div class="say-row">
       <img id="sayImg" alt="小夜子"><canvas id="sayRig" role="img" aria-label="小夜子（2Dパーツ駆動）" hidden></canvas>
       <div class="say-dialog">
-        <div class="say-name">小夜子 / V12.6</div>
+        <div class="say-name">小夜子 / V12.7</div>
 <span id="seasonLabel" hidden></span>
         <span id="daypartLabel"></span>
         <p id="sayText" aria-live="polite" aria-atomic="true"></p>
@@ -242,7 +242,7 @@
       <div id="guideStopWrap" hidden><label for="guideStopSelect">見どころの対象</label><select id="guideStopSelect"></select></div>
       <div id="guideStatus" class="hint" role="status"></div>
     </section>
-    <div id="seasonControl"><label for="seasonChoice">衣装</label><select id="seasonChoice" aria-label="衣装の自動切り替え・試着">
+    <div id="seasonControl"><label for="seasonChoice">衣装</label><select id="seasonChoice" disabled aria-label="衣装の自動切り替え・試着（親しみ度MAXで自由選択）">
     <option value="auto">日付で自動切替</option><option value="normal">通常衣装</option><optgroup label="限定衣装を試着">
     <option value="newyear">お正月</option><option value="valentine">バレンタイン</option><option value="birthday">誕生日（3月4日）</option><option value="summer">夏</option><option value="autumn">秋</option><option value="christmas">クリスマス</option><option value="spring">春・桜</option><option value="rainy">梅雨</option><option value="tanabata">七夕</option><option value="halloween">ハロウィン</option><option value="winter">冬</option></optgroup><optgroup label="特別衣装"><option value="rider">ライダース</option></optgroup></select><span id="seasonInfo"></span></div>
     <div id="motionControl"><label for="motionChoice">動き</label><select id="motionChoice" aria-label="動作のプレビュー"><option value="auto">案内に合わせて自動</option><optgroup label="新モーション"><option value="map">地図を示す</option><option value="coffee">休憩・コーヒー</option><option value="cheer">応援・ガッツポーズ</option></optgroup><optgroup label="既存モーション"><option value="bow">お迎え・お辞儀</option><option value="idle">待機</option><option value="think">探索・考え中</option><option value="result">結果発表</option><option value="scenic">絶景案内</option><option value="road">ロード案内</option><option value="rare">珍スポット</option><option value="weather">天候注意</option><option value="retry">再抽選</option><option value="wave">お見送り</option><option value="ss">レア演出</option></optgroup></select><span id="motionInfo" aria-live="polite"></span></div>
@@ -254,7 +254,7 @@
       <div class="affinity-inner">
         <div id="affinityStages" aria-label="親しみ度の段階"></div>
         <div id="affinityRecord"></div>
-        <div class="hint">行き先の抽選に成功した日を、日本時間で1日1回記録します。再抽選や日数の空きによる増減はありません。一定の日数で新しいセリフが増えます。実際の走行履歴ではなく、この端末での案内の記録です。</div>
+        <div class="hint">行き先・周遊の案内に成功するたび1回記録します。同じ日でも加算し、失敗や音声の再生だけでは加算しません。30回で親しみ度MAXになり、全衣装を自由に選べます。実際の走行履歴ではなく、この端末での案内の記録です。</div>
         <label class="affinity-label" for="affinityEnabled"><input type="checkbox" id="affinityEnabled" checked> 親しみ度に応じた限定セリフを使う</label>
         <button id="affinityReset" type="button">親しみ度の記録をリセット</button>
         <div class="hint" id="affinityStorageNote"></div>
@@ -313,7 +313,7 @@
   <div class="topline"><span>PRIVATE MOTORCYCLE TRAVEL SERVICE</span><span class="status" id="gpsStatus">LOCATION CHECKING…</span></div>
   <header class="hero">
     <div>
-      <div class="eyebrow">YOUR PERSONAL RIDING CONCIERGE / V12.6</div>
+      <div class="eyebrow">YOUR PERSONAL RIDING CONCIERGE / V12.7</div>
       <h1>TOURING <span>CONCIERGE</span></h1>
       <p>気分と走りたい距離から。<br>見どころ・走りたい道・帰着までの旅程を、小夜子がご提案します。</p>
     </div>
@@ -408,7 +408,7 @@
       <div id="tourMemoryList"></div>
     </details>
   </main>
-  <div class="notice">V12.6：テーマ別・周遊ツーリングに任意の昼食立ち寄りを追加。12時前後の到着を優先し、既存地点・距離と帰着条件を維持します。<br>V12.5：小夜子の通常衣装で2Dパーツ駆動プロトタイプを追加。まばたき、視線、口パク、首・髪・上半身の独立駆動に対応。Cubism正式モデルではありません。<br>V12.4：小夜子の衣装を6種類追加（春・梅雨・七夕・ハロウィン・冬・ライダース）。新規3ポーズと限定衣装の場面別モーション、手動動作プレビューを実装。既存音声・地点・道路データを継承。<br>V12.3：廃墟・遺構234件（200件増：新規178件・既存22件の再分類）。公開見学・外観見学・ガイド/予約確認を区分。公開日・臨時休業・交通規制は公式情報で再確認。<br>V12.2：廃墟・遺構34件（新規25件・既存9件の再分類）、周遊テーマ「廃墟・遺構探訪」を追加。公開保存遺構・観光施設を中心に登録。外観見学・予約条件・公式情報を表示します。必ず公開範囲を守り、立入禁止区域には進入しないでください。<br>V12.1：小夜子の旅程説明・見どころ・季節と天候の会話を追加。新規の動的音声は端末読み上げ。<br>V12.0：8テーマの旅程を生成。道路は最大1区間、帰着時刻指定は目安。登録地点・走破区間はVer.11.19を継承。未訪問優先は端末で手動記録した訪問済みを使用します。</div>
+  <div class="notice">V12.7：親しみ度を累計案内回数制に変更。30回でMAXと全13衣装の自由選択を解放。季節・イベントの自動衣装は従来通り。<br>V12.6：テーマ別・周遊ツーリングに任意の昼食立ち寄りを追加。12時前後の到着を優先し、既存地点・距離と帰着条件を維持します。<br>V12.5：小夜子の通常衣装で2Dパーツ駆動プロトタイプを追加。まばたき、視線、口パク、首・髪・上半身の独立駆動に対応。Cubism正式モデルではありません。<br>V12.4：小夜子の衣装を6種類追加（春・梅雨・七夕・ハロウィン・冬・ライダース）。新規3ポーズと限定衣装の場面別モーション、手動動作プレビューを実装。既存音声・地点・道路データを継承。<br>V12.3：廃墟・遺構234件（200件増：新規178件・既存22件の再分類）。公開見学・外観見学・ガイド/予約確認を区分。公開日・臨時休業・交通規制は公式情報で再確認。<br>V12.2：廃墟・遺構34件（新規25件・既存9件の再分類）、周遊テーマ「廃墟・遺構探訪」を追加。公開保存遺構・観光施設を中心に登録。外観見学・予約条件・公式情報を表示します。必ず公開範囲を守り、立入禁止区域には進入しないでください。<br>V12.1：小夜子の旅程説明・見どころ・季節と天候の会話を追加。新規の動的音声は端末読み上げ。<br>V12.0：8テーマの旅程を生成。道路は最大1区間、帰着時刻指定は目安。登録地点・走破区間はVer.11.19を継承。未訪問優先は端末で手動記録した訪問済みを使用します。</div>
   <div class="notice">V11.19：自販機・珍スポット・変わり種 110件。住所のみ確認できた候補は地域・近隣概算座標を使用し、QUICKのみで抽選。精密抽選の地点座標も入口・駐車場の保証はありません。</div>
   <div class="notice">V11.18（ツーリングロード拡充第1弾）：走破候補 1,067 区間（関東 275 区間）。新規 271 区間、既存4区間を冬期規制路線名の一致で保留。名称未登録の一般道はOSMの保存線形・アクセス属性フィルタと規制候補形状を照合。路面・名称・現行規制の完全確認は行っていません。現地標識を優先。<a style="color:#e2cb98" target="_blank" rel="noopener" href="https://www.jmpsa.or.jp/society/roadinfo/">二輪車通行規制情報</a>。</div>
   <div class="footer">RIDE WITH PURPOSE. ENJOY THE JOURNEY.</div>
@@ -1651,6 +1651,9 @@ function eventLine(event,key){
  seasonLast[k]=i;return arr[i];
 }
 function refreshSeason(){
+ const unlocked=costumeUnlocked(),select=$('seasonChoice');
+ if(!unlocked){seasonChoice='auto';select.value='auto'}
+ select.disabled=!unlocked;
  const next=seasonChoice==='auto'?jstSeason():seasonChoice;
  seasonCurrent=SEASON_EVENTS[next]&&SEASON_ASSETS[next]?next:'normal';
  const ev=SEASON_EVENTS[seasonCurrent],stage=$('sayoko'),label=$('seasonLabel'),decor=$('seasonDecor');
@@ -1658,7 +1661,10 @@ function refreshSeason(){
  stage.dataset.seasonScene=motionPreview==='auto'?seasonScene:motionPreview;
  if(stage.style.setProperty)stage.style.setProperty('--season-tone',ev?.tone||'#e2cb98');
  label.hidden=!ev;label.textContent=ev?(seasonChoice==='auto'?ev.label:ev.label+'（試着）'):'';
- $('seasonInfo').textContent=ev?(ev.manual?'手動試着・いつでも選択可':(seasonChoice==='auto'?'開催期間：':'試着中・開催期間：')+ev.period):'通常衣装';
+ const costumeStatus=ev?(ev.manual?'手動試着・いつでも選択可':(seasonChoice==='auto'?'開催期間：':'試着中・開催期間：')+ev.period):'通常衣装';
+ $('seasonInfo').textContent=costumeStatus+(unlocked?' ／ 自由選択解放済み':' ／ 🔒 あと'+Math.max(0,AFFINITY_COSTUME_MAX-affinity.guideCount)+'回で衣装解放');
+ $('rigTry').disabled=!unlocked&&seasonCurrent!=='normal';
+ $('rigTry').title=$('rigTry').disabled?'親しみ度MAXで通常衣装への手動切り替えが解放されます。':'';
  // Rebuild only when seasonal theme changes, not on every roulette tick.
  if(decor.dataset.event!==seasonCurrent){
   decor.dataset.event=seasonCurrent;decor.textContent='';
@@ -1905,9 +1911,10 @@ function configureRig(){
  select.value=rigPreference;
  select.onchange=()=>{rigPreference=select.value==='legacy'?'legacy':'rig';try{localStorage.setItem('touring-sayoko-rig-v1',rigPreference)}catch{}renderSayokoPose()};
  $('rigTry').onclick=()=>{
+  if(!costumeUnlocked()&&jstSeason()!=='normal')return;
   if(sayStopped){$('saySkip').click()}
   rigPreference='rig';select.value='rig';try{localStorage.setItem('touring-sayoko-rig-v1','rig')}catch{}
-  $('seasonChoice').value='normal';$('seasonChoice').onchange();
+  if(costumeUnlocked()){$('seasonChoice').value='normal';$('seasonChoice').onchange();}
   // A purely visual preview never mutates guide narration or routing.
   $('motionChoice').value='idle';$('motionChoice').onchange();
  };
@@ -2028,7 +2035,8 @@ function configureSeason(){
  const select=$('seasonChoice');
  select.value='auto';
  select.onchange=()=>{
-  seasonChoice=['auto','normal',...Object.keys(SEASON_EVENTS)].includes(select.value)?select.value:'auto';
+  seasonChoice=costumeUnlocked()&&['auto','normal',...Object.keys(SEASON_EVENTS)].includes(select.value)?select.value:'auto';
+  select.value=seasonChoice;
   refreshSeason();if(!sayStopped)renderSayokoPose();
   const greeting=seasonGreeting();
   // Changing a costume during a draw, or after a destination is shown, must not erase the result or advice.
@@ -2047,12 +2055,13 @@ function setScene(k){
  seasonScene=k;if(!sayStopped)setSeasonScene(k);
 }
 function displaySpeech(t){lastSpeechText=t;$('sayText').textContent=t;}
-// A fictional concierge's dialogue progression. Records only distinct Japan-time
-// dates on which an itinerary was successfully suggested; never records GPS or rides.
+// A fictional concierge's dialogue progression. Counts successful route suggestions;
+// retains legacy date-only records for migration; never records GPS or rides.
 const AFFINITY_KEY='touring-sayoko-affinity-v1';
+const AFFINITY_COSTUME_MAX=30;
 const AFFINITY_LEVELS=[
- {days:0,label:'はじめまして',lines:{}},
- {days:3,label:'顔なじみ',milestone:'何度か旅先をご案内できて、嬉しいです。これからも、どうぞよろしくお願いしますね。',lines:{
+ {count:0,label:'はじめまして',lines:{}},
+ {count:3,label:'顔なじみ',milestone:'何度か旅先をご案内できて、嬉しいです。これからも、どうぞよろしくお願いしますね。',lines:{
   bow:['おかえりなさいませ。ふふっ、またお会いできて嬉しいです。','今日もお越しくださったんですね。どんな旅にしましょうか？'],
   idle:['ご希望をゆっくりお聞かせください。気分に合う場所を一緒に探しましょう。'],
   think:['うーん、今日はどんな景色が似合うのでしょう。少しだけお待ちくださいね。'],
@@ -2062,7 +2071,7 @@ const AFFINITY_LEVELS=[
   food:['今日は美味しいものを探す旅ですね。ゆっくり味わってくださいね。'],
   wave:['いってらっしゃいませ。どうかお気をつけて。素敵な思い出になりますように。']
  }},
- {days:7,label:'旅の相棒',milestone:'ふふっ、旅先を選ぶのもすっかりおなじみになりましたね。今日も素敵な旅になりますように。',lines:{
+ {count:7,label:'旅の相棒',milestone:'ふふっ、旅先を選ぶのもすっかりおなじみになりましたね。今日も素敵な旅になりますように。',lines:{
   bow:['おかえりなさいませ。ふふっ、今日も旅の作戦会議を始めましょうか？','お会いできて嬉しいです。今日はのんびり、それとも少し冒険してみますか？'],
   idle:['近場も遠くも素敵ですものね。今日の気分を大切にしましょう。'],
   think:['ふふっ、お好みに合う景色を探すのは楽しいですね。もう少しお待ちください。'],
@@ -2072,7 +2081,7 @@ const AFFINITY_LEVELS=[
   food:['ふふっ、走ったあとのごはんは格別でしょうね。美味しい出会いがありますように。'],
   wave:['どうぞお気をつけて。帰ってきたら、素敵な旅の思い出を振り返ってくださいね。']
  }},
- {days:15,label:'気心の知れた仲',milestone:'これまでの旅先選び、どれも素敵な思い出ですね。ふふっ、また新しい景色を探しましょう。',lines:{
+ {count:15,label:'気心の知れた仲',milestone:'これまでの旅先選び、どれも素敵な思い出ですね。ふふっ、また新しい景色を探しましょう。',lines:{
   bow:['おかえりなさいませ。ふふっ、今日はどんな気分か、聞かせていただけますか？','いらっしゃいませ。今日は、ゆっくり地図を広げるところから始めましょうか。'],
   idle:['急がなくても大丈夫ですよ。あなたらしい旅が見つかるまで、条件を考えましょうね。'],
   think:['さあ、私の腕の見せどころです。ふふっ、気に入っていただけるといいな。'],
@@ -2081,7 +2090,8 @@ const AFFINITY_LEVELS=[
   scenic:['ふふっ、心に残る景色が見つかるといいですね。無理のない旅にしましょう。'],
   food:['せっかくの旅ですもの。お腹も心も満たされるような一日になるといいな。'],
   wave:['いってらっしゃいませ。今日という一日が、あなたの素敵な思い出になりますように。お気をつけて。']
- }}
+ }},
+ {count:AFFINITY_COSTUME_MAX,label:'MAX・特別な相棒',milestone:'30回も旅先をご案内させていただいて、ありがとうございます。ふふっ、これからはお好きなお衣装でお迎えしますね。',lines:{}}
 ];
 function jstAffinityDate(date=new Date()){
  return new Date(date.getTime()+9*3600000).toISOString().slice(0,10);
@@ -2089,7 +2099,10 @@ function jstAffinityDate(date=new Date()){
 function normalAffinity(value){
  const v=value&&typeof value==='object'?value:{};
  const dates=Array.isArray(v.dates)?v.dates.filter(d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(Date.parse(d)).toISOString().slice(0,10)===d):[];
- return {enabled:v.enabled!==false,dates:[...new Set(dates)].sort()};
+ const unique=[...new Set(dates)].sort();
+ // Past versions recorded at most one successful guide per day. Preserve that lower bound.
+ const guideCount=Number.isSafeInteger(v.guideCount)&&v.guideCount>=0?Math.max(v.guideCount,unique.length):unique.length;
+ return {enabled:v.enabled!==false,dates:unique,guideCount};
 }
 let affinity=normalAffinity(null),affinityStorageOK=true,refreshAffinityVoiceOptions=()=>{};
 function loadAffinity(){
@@ -2101,10 +2114,11 @@ function saveAffinity(){
  catch{affinityStorageOK=false}
 }
 function affinityLevel(){
- let level=0;for(let i=1;i<AFFINITY_LEVELS.length;i++)if(affinity.dates.length>=AFFINITY_LEVELS[i].days)level=i;
+ let level=0;for(let i=1;i<AFFINITY_LEVELS.length;i++)if(affinity.guideCount>=AFFINITY_LEVELS[i].count)level=i;
  return level;
 }
 function affinityEffectiveLevel(){return affinity.enabled?affinityLevel():0}
+function costumeUnlocked(){return affinity.guideCount>=AFFINITY_COSTUME_MAX}
 function affinityAvailableLines(scene){
  const result=[];for(let i=1;i<=affinityEffectiveLevel();i++){const lines=AFFINITY_LEVELS[i].lines[scene]||[];result.push(...lines)}
  return result;
@@ -2122,31 +2136,34 @@ function affinityVoicePhrases(){
 }
 function affinityNotice(text=''){$('affinityNotice').textContent=text}
 function renderAffinity(refreshOptions=false){
- const level=affinityLevel(),record=affinity.dates.length,active=affinity.enabled;
- $('affinitySummary').textContent=active?AFFINITY_LEVELS[level].label:'演出オフ';
+ const level=affinityLevel(),record=affinity.guideCount,active=affinity.enabled;
+ $('affinitySummary').textContent=AFFINITY_LEVELS[level].label+' ／ '+Math.min(record,AFFINITY_COSTUME_MAX)+' / '+AFFINITY_COSTUME_MAX+'回'+(active?'':'（演出オフ）');
  $('affinityEnabled').checked=active;
- $('affinityRecord').textContent='案内した日数：'+record+'日'+(active?' ／ 解放済み '+(affinityVoicePhrases().filter(p=>p.minLevel<=level).length)+'セリフ':'');
- $('affinityStorageNote').textContent=affinityStorageOK?'記録はこのブラウザにのみ保存されます。オフにしている間は日数を加算しません。':'端末に保存できません。記録は現在の画面を開いている間だけ保持されます。';
+ $('affinityRecord').textContent='累計案内回数：'+record+'回 ／ '+(costumeUnlocked()?'全衣装自由選択解放済み':'衣装解放まであと'+(AFFINITY_COSTUME_MAX-record)+'回')+(active?' ／ 解放済み '+(affinityVoicePhrases().filter(p=>p.minLevel<=level).length)+'セリフ':'');
+ $('affinityStorageNote').textContent=affinityStorageOK?'記録はこのブラウザにのみ保存されます。オフにしている間は案内回数を加算しません。解放済み衣装は利用できます。':'端末に保存できません。記録は現在の画面を開いている間だけ保持されます。';
  $('affinityReset').disabled=record===0;
  const stages=$('affinityStages');stages.replaceChildren();
  AFFINITY_LEVELS.forEach((tier,i)=>{
   const cell=document.createElement('div');cell.className='affinity-step'+(i<=level?' unlocked':'')+(i===level?' current':'');
   if(i===level)cell.setAttribute('aria-current','step');
   const name=document.createElement('span');name.textContent=tier.label;
-  const day=document.createElement('span');day.className='affinity-day';day.textContent=tier.days===0?'初期':tier.days+'日';
+  const day=document.createElement('span');day.className='affinity-day';day.textContent=tier.count===0?'初期':tier.count+'回';
   cell.append(name,day);stages.append(cell);
  });
+ const wasManual=seasonChoice!=='auto';
+ refreshSeason();
+ if(wasManual&&!costumeUnlocked()&&!sayStopped)renderSayokoPose();
  if(refreshOptions)refreshAffinityVoiceOptions();
 }
 function syncAffinity(){if(affinityStorageOK)loadAffinity()}
-function recordAffinityDay(date=new Date()){
+function recordAffinityGuide(date=new Date()){
  syncAffinity();
  if(!affinity.enabled){renderAffinity(true);return ''}
  const oldLevel=affinityLevel(),key=jstAffinityDate(date);
- if(affinity.dates.includes(key)){renderAffinity(true);return ''}
- affinity.dates.push(key);affinity.dates.sort();saveAffinity();
+ if(!affinity.dates.includes(key)){affinity.dates.push(key);affinity.dates.sort();}
+ affinity.guideCount=Math.min(Number.MAX_SAFE_INTEGER,affinity.guideCount+1);saveAffinity();
  const nextLevel=affinityLevel();renderAffinity(true);
- if(nextLevel>oldLevel){affinityNotice('親しみ度：'+AFFINITY_LEVELS[nextLevel].label+'。新しいセリフが解放されました。');return AFFINITY_LEVELS[nextLevel].milestone}
+ if(nextLevel>oldLevel){affinityNotice('親しみ度：'+AFFINITY_LEVELS[nextLevel].label+'。'+(costumeUnlocked()?'全13衣装の自由選択が解放されました！':'新しいセリフが解放されました。'));return AFFINITY_LEVELS[nextLevel].milestone}
  return '';
 }
 function initAffinity(){
@@ -2156,8 +2173,8 @@ function initAffinity(){
   affinityNotice(enabled?'親しみ度演出をオンにしました。':'親しみ度演出をオフにしました。');renderAffinity(true);
  };
  $('affinityReset').onclick=()=>{
-  if(!window.confirm('親しみ度の案内日数とセリフの解放状態をリセットしますか？ 目的地データや抽選履歴には影響しません。'))return;
-  syncAffinity();affinity.dates=[];saveAffinity();affinityNotice('親しみ度の記録をリセットしました。');renderAffinity(true);
+  if(!window.confirm('親しみ度の案内回数、セリフと衣装の解放状態をリセットしますか？ 目的地データや抽選履歴には影響しません。'))return;
+  syncAffinity();affinity.dates=[];affinity.guideCount=0;saveAffinity();affinityNotice('親しみ度の記録をリセットしました。');renderAffinity(true);
  };
  window.addEventListener('storage',e=>{
   if(e.key!==AFFINITY_KEY&&e.key!==null)return;
@@ -2393,7 +2410,7 @@ function destinationNarration(p,precise){
 }
 function announceDestination(p,precise){
  guideStart(p);
- const milestone=recordAffinityDay();
+ const milestone=recordAffinityGuide();
  let scene=categoryScene(p);
  if(scene==='result'&&Math.random()<.01)scene='ss';
  setScene(milestone&&scene!=='ss'?'cheer':scene);
@@ -2404,7 +2421,7 @@ function announceDestination(p,precise){
  return speakText(baseDestinationText);
 }
 function announceLoop(plan){
- const milestone=recordAffinityDay(),main=plan.main||plan.stops[0];guideStart(main,plan);let scene=categoryScene(main);setScene(milestone?'cheer':scene);
+ const milestone=recordAffinityGuide(),main=plan.main||plan.stops[0];guideStart(main,plan);let scene=categoryScene(main);setScene(milestone?'cheer':scene);
  const mins=Math.max(0,Math.round(plan.mins)),hours=Math.floor(mins/60),m=mins%60;
  const duration=(hours?hours+'時間':'')+(m||!hours?m+'分':'');
  const intro=plan.theme?'ふふっ、今回は「'+TOUR_THEMES[plan.theme.id].name+'」をご用意しました。'+TOUR_THEMES[plan.theme.id].speech+' '+plan.stops.length+'か所を巡って、出発地へ戻ります。':'ふふっ、今回は'+plan.stops.length+'か所を巡って、出発地へ戻る旅をご用意しました。';
@@ -2543,8 +2560,8 @@ function initSayokoAudio(){
     const r=await fetch(location.href,{cache:'no-store'});if(!r.ok)throw Error('元のHTMLを取得できませんでした。');html=await r.text();
    }
    const a='/*SAYOKO_AUDIO_'+'START*/',b='/*SAYOKO_AUDIO_'+'END*/';
-   if(!html.includes('<title>TOURING CONCIERGE V12.6 |')||html.split(a).length!==2||html.split(b).length!==2||html.indexOf(a)>html.indexOf(b)){
-    showSource();throw Error('Ver.12.6の元のHTMLを選択してください。');
+   if(!html.includes('<title>TOURING CONCIERGE V12.7 |')||html.split(a).length!==2||html.split(b).length!==2||html.indexOf(a)>html.indexOf(b)){
+    showSource();throw Error('Ver.12.7の元のHTMLを選択してください。');
    }
    const start=html.indexOf(a)+a.length,end=html.indexOf(b);
    const output=html.slice(0,start)+JSON.stringify(clipData)+html.slice(end);
