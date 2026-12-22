@@ -196,6 +196,7 @@
 @keyframes poseMap{0%,100%{transform:none}35%{transform:rotate(-1.8deg) translateY(-2px)}65%{transform:rotate(.8deg)}}
 @keyframes poseCoffee{0%,100%{transform:none}50%{transform:translateY(-3px) scale(1.018)}}
 @keyframes poseCheer{0%,100%{transform:none}35%{transform:translateY(-9px) scale(1.035)}72%{transform:translateY(2px) scale(.99)}}
+#sayoko[data-motion-art=animated] #sayImg{animation:none!important}
 #sayoko[data-season-paused=true] #sayImg{animation:none!important}
 @media(prefers-reduced-motion:reduce){#sayoko #sayImg,.season-particle{animation:none!important}}
 
@@ -2032,11 +2033,34 @@ function showLiveSayoko(k,req){
 }
 
 
-let rigRequest=0;
+let rigRequest=0,seasonRestoreTimer=0;
+const LIVE_POSE_SKINS={map:'map',coffee:'coffee',cheer:'cheer'};
+function motionVisual(k,ev){
+ // Clothing is a preference, not a motion. Dedicated gestures win over a
+ // single seasonal portrait; use seasonal art again when the scene is idle.
+ const wardrobe=k==='idle'&&ev;
+ const animated=!wardrobe&&Object.prototype.hasOwnProperty.call(sayAssets,k);
+ return {wardrobe,animated,src:wardrobe?SEASON_ASSETS[seasonCurrent]:(NEW_POSES[k]||sayAssets[k]||sayAssets.bow)};
+}
+function cancelSeasonRestore(){clearTimeout(seasonRestoreTimer);seasonRestoreTimer=0;}
+function scheduleSeasonRestore(k){
+ cancelSeasonRestore();
+ if(k==='idle'||motionPreview!=='auto'||seasonCurrent==='normal'||sayStopped)return;
+ const gen=presentationGeneration;
+ const retry=()=>{
+  if(gen!==presentationGeneration||motionPreview!=='auto'||seasonScene!==k||sayStopped)return;
+  // Never interrupt a draw or a speech; keep explicit manual previews until changed.
+  if($('startBtn').disabled||activeSpeechDone){seasonRestoreTimer=setTimeout(retry,1000);return;}
+  setSeasonScene('idle');
+ };
+ seasonRestoreTimer=setTimeout(retry,12000);
+}
 function updateRigPresentation(ev,k){
  const req=++rigRequest,canvas=$('sayRig'),im=$('sayImg'),status=$('rigInfo');
  stopLiveSayoko();
- const skin=ev?seasonCurrent:RIG_SCENES[k];
+ // The regular and wardrobe models only have an idle-compatible pose.
+ // A dedicated animated asset must not be hidden under either model.
+ const skin=k==='idle'?(ev?seasonCurrent:'base'):LIVE_POSE_SKINS[k];
  liveSayoko=k==='ss'?ssrModel:skin==='base'?normalModel:skin?seasonal:null;
  if(liveSayoko&&!sayStopped&&rigPreference==='rig'){
   if(liveSayoko===seasonal){
@@ -2050,9 +2074,10 @@ function updateRigPresentation(ev,k){
   showLiveSayoko(k,req);return;
  }
  canvas.setAttribute('aria-label',im.alt+'（2Dパーツ駆動）');
- if(sayStopped||ev||rigPreference!=='rig'||!RIG_SCENES[k]||rigFailed){
+ const useMesh=(k==='idle'&&!ev)||Object.prototype.hasOwnProperty.call(LIVE_POSE_SKINS,k);
+ if(sayStopped||!useMesh||rigPreference!=='rig'||rigFailed){
   rigRenderer?.stop();canvas.hidden=true;im.hidden=sayStopped;
-  status.textContent=sayStopped?'演出停止中':rigFailed?'2D描画が利用できないため従来演出':ev?'限定衣装・従来演出':rigPreference!=='rig'?'従来のアニメーション':'この場面は従来の専用モーション';
+  status.textContent=sayStopped?'演出停止中':k==='idle'&&ev?'限定衣装・待機':rigPreference!=='rig'?'従来のアニメーション':!useMesh?'場面別の専用モーション':rigFailed?'2D描画が利用できないため専用ポーズ':'従来の専用モーション';
   return;
  }
  im.hidden=false;status.textContent='2D描画準備中';
@@ -2080,24 +2105,27 @@ function configureRig(){
 function renderSayokoPose(){
  const activeEvent=refreshSeason(),k=motionPreview==='auto'?seasonScene:motionPreview,ev=k==='ss'?null:activeEvent;
  const im=$('sayImg'),stage=$('sayoko');
- const src=ev?SEASON_ASSETS[seasonCurrent]:(NEW_POSES[k]||sayAssets[k]||sayAssets.bow);
- stage.dataset.staticPose=String(Boolean(ev||NEW_POSES[k]||k==='ss'));
+ const visual=motionVisual(k,ev);
+ stage.dataset.staticPose=String(!visual.animated);
+ stage.dataset.motionArt=visual.animated?'animated':'still';
  stage.dataset.seasonScene=k;
- if(im.getAttribute('src')!==src)im.src=src;
- im.alt='小夜子'+(ev?'・'+ev.label:'')+'・'+(MOTION_LABELS[k]||'ご案内');
+ if(im.getAttribute('src')!==visual.src)im.src=visual.src;
+ im.alt='小夜子'+(visual.wardrobe?'・'+ev.label:'')+'・'+(MOTION_LABELS[k]||'ご案内');
  const text=motionPreview==='auto'?'自動：'+(MOTION_LABELS[k]||'ご案内'):'プレビュー中：'+MOTION_LABELS[k]+'（次の案内で自動復帰）';
- $('motionInfo').textContent=text;
+ $('motionInfo').textContent=text+(ev&&k!=='idle'?' ／ 専用モーション中（衣装設定は保持）':'');
  updateRigPresentation(ev,k);
 }
 function setSeasonScene(k){
- seasonScene=k;motionPreview='auto';$('motionChoice').value='auto';renderSayokoPose();
+ seasonScene=k;motionPreview='auto';$('motionChoice').value='auto';renderSayokoPose();scheduleSeasonRestore(k);
 }
 function configureMotion(){
  const select=$('motionChoice');select.value='auto';
  select.onchange=()=>{
   if(sayStopped)return;
+  cancelSeasonRestore();
   motionPreview=Object.hasOwn(MOTION_LABELS,select.value)?select.value:'auto';
   renderSayokoPose();
+  if(motionPreview==='auto')scheduleSeasonRestore(seasonScene);
  };
 }
 // Japan-time presentation only: no routing, weather, affinity or costume changes.
@@ -2193,7 +2221,13 @@ function configureSeason(){
  select.onchange=()=>{
   seasonChoice=costumeUnlocked()&&['auto','normal',...Object.keys(SEASON_EVENTS)].includes(select.value)?select.value:'auto';
   select.value=seasonChoice;
-  refreshSeason();if(!sayStopped)renderSayokoPose();
+  refreshSeason();
+  if(!sayStopped){
+   if(!activeSpeechDone&&!(presentationGeneration>0&&!baseDestinationText)){
+    cancelSeasonRestore();seasonScene='idle';motionPreview='idle';$('motionChoice').value='idle';
+   }
+   renderSayokoPose();
+  }
   const greeting=seasonGreeting();
   const reaction=costumeUnlocked()?SAYOKO_COSTUME_LINES[seasonChoice]:'';
   if(reaction&&!activeSpeechDone&&!sayStopped&&!(presentationGeneration>0&&!baseDestinationText)){
