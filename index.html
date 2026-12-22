@@ -19,7 +19,7 @@
 .presentation-stage .empty{padding:10px 5px}
 .presentation-stage .panel-head{margin-bottom:10px}.presentation-stage .stats{grid-template-columns:repeat(2,minmax(0,1fr))}.presentation-stage .chips{margin:8px 0}.presentation-stage .dest-title{overflow-wrap:anywhere}
 #sayoko{min-width:0;padding:14px;border:1px solid #a9905e;border-radius:14px;background:linear-gradient(140deg,#1b3028,#14241f);color:#f2e5c8;box-shadow:0 10px 30px #0003}
-.say-row{display:flex;align-items:center;gap:14px}
+.say-row{display:flex;align-items:center;gap:14px}#sayConversation{scroll-margin-top:12px;outline:none}
 #sayImg{width:145px;height:168px;object-fit:contain;flex:none}
 .say-dialog{flex:1;min-width:0}.say-name{font-size:10px;letter-spacing:.14em;color:var(--gold2)}
 #sayText{margin:9px 0 0;font-size:16px;line-height:1.7;overflow-wrap:anywhere}
@@ -216,7 +216,7 @@
 <div id="storyStage" class="presentation-stage">
   <section id="sayoko" data-season="normal" aria-label="ツーリングコンシェルジュ 小夜子">
 <div id="seasonDecor" aria-hidden="true" hidden></div>
-    <div class="say-row">
+    <div class="say-row" id="sayConversation" tabindex="-1">
       <img id="sayImg" alt="小夜子"><canvas id="sayRig" role="img" aria-label="小夜子（2Dパーツ駆動）" hidden></canvas>
       <div class="say-dialog">
         <div class="say-name">小夜子 / V12.8</div>
@@ -247,7 +247,7 @@
     <div id="seasonControl"><label for="seasonChoice">衣装</label><select id="seasonChoice" disabled aria-label="衣装の自動切り替え・試着（親しみ度MAXで自由選択）">
     <option value="auto">日付で自動切替</option><option value="normal">通常衣装</option><optgroup label="限定衣装を試着">
     <option value="newyear">お正月</option><option value="valentine">バレンタイン</option><option value="birthday">誕生日（3月4日）</option><option value="summer">夏</option><option value="autumn">秋</option><option value="christmas">クリスマス</option><option value="spring">春・桜</option><option value="rainy">梅雨</option><option value="tanabata">七夕</option><option value="halloween">ハロウィン</option><option value="winter">冬</option></optgroup><optgroup label="特別衣装"><option value="rider">ライダース</option></optgroup></select><span id="seasonInfo"></span></div>
-    <div id="motionControl"><label for="motionChoice">動き</label><select id="motionChoice" aria-label="動作のプレビュー"><option value="auto">案内に合わせて自動</option><optgroup label="新モーション"><option value="map">地図を示す</option><option value="coffee">休憩・コーヒー</option><option value="cheer">応援・ガッツポーズ</option></optgroup><optgroup label="既存モーション"><option value="bow">お迎え・お辞儀</option><option value="idle">待機</option><option value="think">探索・考え中</option><option value="result">結果発表</option><option value="scenic">絶景案内</option><option value="road">ロード案内</option><option value="rare">珍スポット</option><option value="weather">天候注意</option><option value="retry">再抽選</option><option value="wave">お見送り</option><option value="ss">レア演出</option></optgroup></select><span id="motionInfo" aria-live="polite"></span></div>
+    <div id="motionControl"><label for="motionChoice">動き</label><select id="motionChoice" aria-label="動作のプレビュー"><option value="auto">案内に合わせて自動</option><optgroup label="新モーション"><option value="map">地図を示す</option><option value="coffee">休憩・コーヒー</option><option value="cheer">応援・ガッツポーズ</option></optgroup><optgroup label="既存モーション"><option value="bow">お迎え・お辞儀</option><option value="idle">待機</option><option value="think">探索・考え中</option><option value="result">結果発表</option><option value="scenic">絶景案内</option><option value="road">ロード案内</option><option value="rare">珍スポット</option><option value="weather">天候注意</option><option value="retry">再抽選</option><option value="wave">お見送り</option></optgroup></select><span id="motionInfo" aria-live="polite"></span><span class="hint">レア演出は自動抽選のみ</span></div>
     <div id="rigControl"><label for="rigChoice">動作方式</label><select id="rigChoice" aria-label="小夜子の動作方式"><option value="rig">Live2D・専用演出</option><option value="legacy">従来モーション</option></select><button id="rigTry" type="button">通常衣装で試す</button><span id="rigInfo" aria-live="polite"></span></div>
     <div id="daypartControl"><label for="daypartChoice">時間帯演出</label><select id="daypartChoice" aria-label="時間帯演出の自動切り替え・プレビュー">
       <option value="auto">日本時間で自動切替</option><optgroup label="時間帯をプレビュー"><option value="morning">朝</option><option value="day">昼</option><option value="evening">夕方</option><option value="night">深夜</option></optgroup></select><span id="daypartInfo"></span></div>
@@ -2176,7 +2176,8 @@ function configureMotion(){
  select.onchange=()=>{
   if(sayStopped)return;
   cancelSeasonRestore();
-  motionPreview=Object.hasOwn(MOTION_LABELS,select.value)?select.value:'auto';
+  motionPreview=select.value!=='ss'&&Object.hasOwn(MOTION_LABELS,select.value)?select.value:'auto';
+  select.value=motionPreview;
   renderSayokoPose();
   if(motionPreview==='auto')scheduleSeasonRestore(seasonScene);
  };
@@ -2723,6 +2724,15 @@ function extraVoicePhrases(){
  const seasons=[1,3,6,7,10].map(m=>({id:'season-long:'+m,text:guideSeasonInfo(new Date(Date.UTC(2026,m-1,15))).long,style:'seasonal',group:'季節の詳しい話'}));
  return [...chat,...clothes,...themes,...seasons,...SAYOKO_FIXED];
 }
+function scrollSayokoConversation(){
+ const row=$('sayConversation');if(!row)return;
+ // Release the focused button before the text shrinks; Safari can otherwise keep
+ // the old button position in view instead of the character.
+ try{document.activeElement?.blur()}catch{}
+ try{row.focus({preventScroll:true})}catch{}
+ const go=()=>{try{row.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'})}catch{try{window.scrollTo(0,Math.max(0,row.getBoundingClientRect().top+window.scrollY-12))}catch{}}};
+ go();requestAnimationFrame(go);
+}
 function chatWithSayoko(){
  if(sayStopped||activeSpeechDone||(presentationGeneration>0&&!baseDestinationText)){
    $('sayAudioStatus').textContent='現在の演出・案内が終わってからお話しくださいね。';return;
@@ -2731,7 +2741,8 @@ function chatWithSayoko(){
  const choices=level>0&&Math.random()<.65?SAYOKO_CHAT[level]:SAYOKO_CHAT.slice(0,level+1).flat();
  const others=choices.filter(t=>t!==lastChat),pool=others.length?others:choices;
  const text=pool[Math.floor(Math.random()*pool.length)];lastChat=text;
- setScene('idle');displaySpeech(text);$('sayReplay').hidden=false;$('sayAudioStatus').textContent='';return speakText(text);
+ delete $('sayoko').dataset.guideTopic;
+ setScene('idle');displaySpeech(text);$('sayReplay').hidden=false;$('sayAudioStatus').textContent='';scrollSayokoConversation();return speakText(text);
 }
 
 function initSayokoAudio(){
