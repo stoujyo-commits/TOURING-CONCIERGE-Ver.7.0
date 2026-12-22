@@ -397,7 +397,7 @@
       <div class="inline">
         <div><label for="routeStyle">ルートの好み</label><select id="routeStyle"><option value="winding">ワインディング優先</option><option value="balanced">走りやすさ重視</option></select></div>
       </div>
-      <div class="toggleline"><input id="highway" type="checkbox"><label for="highway" style="margin:0">高速道路を利用する</label></div><div class="hint">Google マップではオンで高速・有料道路を許可し、オフで回避を指定します。実際の経路はマップでご確認ください。</div>
+      <div class="toggleline"><input id="highway" type="checkbox"><label for="highway" style="margin:0">高速道路を利用する</label></div><div class="hint">オン：高速道路を含む経路を優先して抽選（概算モードでも確認）。オフ：高速・有料道路の回避をGoogleマップに指定。Googleマップでは経路が再計算されます。</div>
       <div class="toggleline"><input id="restOpt" type="checkbox"><label for="restOpt" style="margin:0">長距離プランに休憩を提案（一般道：コンビニ／高速：SA・PA）</label></div><div class="hint">指定または抽選結果が<span id="restThreshold">片道</span>100km以上／120分以上の場合。47都道府県×各100店、計4,700店の休憩専用候補から提案（通常の目的地抽選には含めません）。東京23区は除外。駐車場登録あり3,270店を優先（営業・現地状況未確認）。高速利用可ではコンビニを経由地に追加しません。高速区間はSA・PAで自主休憩。</div><label for="mode">抽選モード</label><select id="mode"><option value="quick">QUICK — 高速抽選</option><option value="precise">PRECISION — 精密抽選</option></select><div class="toggleline"><input type="checkbox" id="auto"><label for="auto" style="margin:0">小夜子の案内後にGoogleマップを自動起動</label></div><div class="hint">端末の制限で自動起動できない場合は、結果の地図ボタンから開いてください。</div><div class="hint">高速抽選は推定値。地域概算の候補も含みます。精密抽選は座標のある候補のみ。</div><label for="import">目的地データ追加（JSON）</label><input id="import" type="file" accept=".json,application/json"><div id="count" class="hint"></div>
       <button class="goldbtn" id="startBtn" onclick="findDestination()">START — 目的地を抽選</button>
     </section>
@@ -454,16 +454,52 @@ function shapeMatches(plan,legs){
  if(!plan.points.every(p=>near([p.lat,p.lon],path,.10)))return false;
  return plan.shape.filter(p=>near(p,path,.20)).length>=Math.ceil(plan.shape.length*.90);
 }
+// A highway preference is not a guarantee: inspect the returned route rather than infer it from the toggle.
+function highwayRouteInfo(legs){
+ const ls=Array.isArray(legs)?legs:[];
+ const used=ls.some(l=>l.summary?.has_highway===true||l.maneuvers?.some(m=>m.highway===true));
+ const absent=ls.length>0&&ls.every(l=>l.summary?.has_highway===false||(l.maneuvers?.length&&l.maneuvers.every(m=>m.highway===false)));
+ const names=[...new Set(ls.flatMap(l=>(l.maneuvers||[]).filter(m=>m.highway===true).flatMap(m=>[...(m.street_names||[]),...(m.begin_street_names||[])]).filter(x=>typeof x==='string'&&x.trim())))].slice(0,5);
+ return {state:used?'used':absent?'none':'unknown',names};
+}
+function preferHighwayMatches(items,h){
+ const preferred=h?items.filter(p=>p.highwayInfo?.state==='used'):[];
+ return preferred.length?preferred:items;
+}
+function highwayStatusPanel(h,info){
+ if(!h)return '';
+ const state=info?.state||'unknown';
+ const detail=state==='used'?'二輪経路APIで高速道路を含む経路を確認しました。'+(info.names?.length?' 経由候補：'+info.names.join('／'):''):state==='none'?'二輪経路APIでは高速道路を含まない経路でした。距離・時間などの条件に合う高速経路を確認できませんでした。':'高速道路を含む経路か未確認です。';
+ return '<div class="notice"><b>高速道路優先：'+(state==='used'?'利用経路あり':state==='none'?'一般道経路':'利用未確認')+'</b><br>'+escapeHtml(detail)+'<br><small>Googleマップで「高速道路を使わない」「有料道路を使わない」をオフにし、表示された高速経路を選択してください。外部URLでは高速道路の利用を強制できません。出発前に経路をご確認ください。</small></div>';
+}
+function routeCandidate(p,r){
+ return {...p,km:r.distance/1000,mins:r.duration/60,bend:r.bend,routeGeometry:r.geometry.coordinates,roadProfile:r.roadProfile||null,highwayInfo:r.highwayInfo||{state:'unknown',names:[]}};
+}
+async function quickHighwayCandidate(o,chosen,matched,delta,tol,cat,winding){
+ const others=matched.filter(p=>p!==chosen).slice();
+ const candidates=[chosen];
+ while(candidates.length<3&&others.length)candidates.push(others.splice(Math.floor(Math.random()*others.length),1)[0]);
+ const results=await Promise.allSettled(candidates.map(async p=>routeCandidate(p,(await getRoute(o,p,true,{valhalla:6000,osrm:1000}))[0])));
+ const valid=results.filter(r=>r.status==='fulfilled').map(r=>r.value).filter(p=>delta(p)<=tol);
+ const preferred=valid.filter(p=>p.highwayInfo.state==='used');
+ if(preferred.length)return {...pickMatched(preferred,cat,winding),quickVerified:true};
+ if(results[0].status==='fulfilled'){
+  const first=results[0].value;
+  if(delta(first)<=tol)return {...first,quickVerified:true};
+  return {...chosen,highwayInfo:first.highwayInfo};
+ }
+ return chosen;
+}
 async function getRoute(a,b,highway,timeout={valhalla:15000,osrm:12000}){
  const errors=[];
  try{
- const payload={locations:[{lat:a.lat,lon:a.lon},...(b.road?b.road.points:[{lat:b.lat,lon:b.lon}])],costing:"motorcycle",costing_options:{motorcycle:{use_highways:highway?1:0}},units:"kilometers",directions_options:{units:"kilometers"}};
+ const payload={locations:[{lat:a.lat,lon:a.lon},...(b.road?b.road.points:[{lat:b.lat,lon:b.lon}])],costing:"motorcycle",costing_options:{motorcycle:{use_highways:highway?1:0,...(highway?{use_tolls:1}:{})}},units:"kilometers",directions_options:{units:"kilometers"}};
  const j=await request("https://valhalla1.openstreetmap.de/route?json="+encodeURIComponent(JSON.stringify(payload)),{},timeout.valhalla);
  const t=j.trip;if(!t?.legs?.length)throw Error("経路なし");
  if(!highway && t.legs.some(l=>l.summary?.has_highway!==false && !l.maneuvers?.length || l.summary?.has_highway===true || l.maneuvers?.some(m=>m.highway===true)))throw Error("高速道路を含むか確認不能");
  if(!highway && !t.legs.every(l=>l.summary?.has_highway===false || (l.maneuvers?.length && l.maneuvers.every(m=>m.highway===false))))throw Error("高速道路不使用を検証できません");
  if(b.road&&!shapeMatches(b.road,t.legs))throw Error("登録した道路の走破形状と一致しません");
- const legShapes=t.legs.map(l=>decodeShape(l.shape)),coords=legShapes.flat();return [{distance:t.summary.length*1000,duration:t.summary.time,geometry:{coordinates:coords},bend:windingIndex(coords),roadProfile:highway?buildRoadProfile(t.legs,legShapes,coords):null}];
+ const legShapes=t.legs.map(l=>decodeShape(l.shape)),coords=legShapes.flat();return [{distance:t.summary.length*1000,duration:t.summary.time,geometry:{coordinates:coords},bend:windingIndex(coords),roadProfile:highway?buildRoadProfile(t.legs,legShapes,coords):null,highwayInfo:highwayRouteInfo(t.legs)}];
  }catch(e){errors.push("Valhalla: "+e.message)}
  if(highway&&!b.road)try{const j=await request(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`,{},timeout.osrm);if(!j.routes?.length)throw Error(j.code||"経路なし");return j.routes.map(rt=>({...rt,bend:windingIndex(rt.geometry.coordinates)}))}catch(e){errors.push("OSRM: "+e.message)}
  throw Error(errors.join(" / "));
@@ -559,7 +595,7 @@ function mapUrl(o,p,h){
 function localFoodPanel(p){if(p.cat!=='food'||!p.dish)return '';const fallback='https://www.google.com/maps/search/?'+new URLSearchParams({api:'1',query:[p.dish,p.locality||p.address||'','日本'].filter(Boolean).join(' ')});const coord=typeof p.coordinateUrl==='string'&&/^https:\/\//i.test(p.coordinateUrl)?'<a target="_blank" rel="noopener" style="color:#e2cb98" href="'+escapeHtml(p.coordinateUrl)+'">座標出典 ↗</a>':'';const evidence=typeof p.evidenceUrl==='string'&&/^https:\/\//i.test(p.evidenceUrl)?'<a target="_blank" rel="noopener" style="color:#e2cb98" href="'+escapeHtml(p.evidenceUrl)+'">掲載情報を確認 ↗</a>':'';return `<div class="notice"><b>${p.menuEvidence==='店名から分類'?'店名から分類した料理ジャンル（具体的なメニュー未確認）':p.menuEvidence==='施設の掲載情報'?'掲載施設の種類':p.menuEvidence==='料理ジャンル掲載'?'掲載料理ジャンル':'掲載料理・名物'}：${escapeHtml(p.dish)}</b><br>${escapeHtml(p.address||'')}<br>${evidence}${coord?'　／　'+coord:''}${p.coordinateAccuracy?`<br><small>距離計算用：${escapeHtml(p.coordinateAccuracy)}。営業・現行のメニューは要確認。</small>`:''}</div><div class="notice">店が閉まっていたら：<a target="_blank" rel="noopener" style="color:#e2cb98" href="${escapeHtml(fallback)}">同じ地域で${escapeHtml(p.dish)}を探す ↗</a></div>`}
 function ruinInfoPanel(p){const r=p.ruinInfo;if(!r)return '';const e=escapeHtml,link=(u,l)=>typeof u==='string'&&/^https:\/\//i.test(u)?'<a target="_blank" rel="noopener" style="color:#e2cb98" href="'+e(u)+'">'+l+' ↗</a>':'';const ev=link(p.evidenceUrl,'公式・観光公開情報'),coord=link(p.coordinateUrl,'座標出典');return '<div class="notice"><b>廃墟・遺構 / '+e(r.type)+'</b> <span class="chip">'+e(r.access)+'</span><br>'+e(r.detail)+'<br>'+e(p.address||'')+'<br>'+e(r.notice)+(r.mapName&&r.mapName!==p.name?'<br>地図検索：'+e(r.mapName):'')+'<br>'+ev+(ev&&coord?' ／ ':'')+coord+'<br><small>'+e(p.coordinateAccuracy||'地点座標')+'。公開状況・営業時間・駐輪場所を出発前に確認。指定公開区域以外への進入や遺構への登攀は禁止。徒歩移動・見学に必要な時間は走行時間に含まれません。</small></div>'}
 function oddInfoPanel(p){if(p.ruinInfo)return ruinInfoPanel(p);const g=oddGroupOf(p);if(!g)return '';if(g==='vending'&&p.cat==='food'&&p.dish)return '<div class="hint">自販機の稼働・売切・駐車場所は出発前に確認してください。</div>';const label=ODD_LABELS[g]||'変わり種';const link=(url,label)=>typeof url==='string'&&/^https:\/\//i.test(url)?'<a target="_blank" rel="noopener" style="color:#e2cb98" href="'+escapeHtml(url)+'">'+label+' ↗</a>':'';const ev=link(p.evidenceUrl,'掲載情報'),coord=link(p.coordinateUrl,'座標出典');return '<div class="notice"><b>'+escapeHtml(label)+'</b>'+(p.oddDetail?'<br>'+escapeHtml(p.oddDetail):'')+(p.address?'<br>'+escapeHtml(p.address):'')+(ev||coord?'<br>'+ev+(ev&&coord?' ／ ':'')+coord:'')+'<br><small>'+escapeHtml(p.coordinateAccuracy||(p.approx?'地域概算座標':'地点座標'))+'。営業・自販機の稼働・駐車場所・立入条件は出発前に確認してください。</small></div>'}
-function show(p,o,h,precise){tourResultIndex.clear();$('resultBody').classList.remove('empty');const url=mapUrl(o,p,h);$('resultBody').innerHTML=`<div class="result-kicker">DESTINATION LOCKED / ${precise?'PRECISION':'QUICK'}</div><h3 class="dest-title">${escapeHtml(p.name)}</h3><div class="chips"><span class="chip">${CATEGORY_NAMES[p.cat]}</span>${oddGroupOf(p)?`<span class="chip">${escapeHtml(ODD_LABELS[oddGroupOf(p)]||"変わり種")}</span>`:""}${oddGroupOf(p)&&p.approx?`<span class="chip">地域/近隣概算</span>`:""}${p.featured?`<span class="chip">特別推薦グルメ</span>`:""}<span class="chip">${h?'高速利用可':'高速回避指定'}</span>${p.road?.nameRegistered===false?'<span class="chip">名称未登録</span>':''}</div><div class="stats"><div class="stat"><b>${Math.round(p.km)} km</b><span>片道${precise?'経路':'推定'}距離</span></div><div class="stat"><b>${Math.round(p.mins)} 分</b><span>片道所要時間目安</span></div></div><div id="restMapStatus" class="hint" role="status"></div><a id="directMap" data-default-url="${escapeHtml(url)}" data-default-label="Googleマップで経路を開く（${h?'高速利用可':'高速回避'}） ↗" class="mapbtn" href="${escapeHtml(url)}" target="_blank" rel="noopener">Googleマップで経路を開く（${h?'高速利用可':'高速回避'}） ↗</a><div id="restMapOptions" hidden><button type="button" id="restRetry" hidden onclick="retryRestPlan()">休憩地点を再検索</button><a id="skipRestMap" target="_blank" rel="noopener" href="${escapeHtml(url)}">休憩なしで開く ↗</a></div><div id="restFallback"></div>${tourMemoryActions(p)}${localFoodPanel(p)}${oddInfoPanel(p)}${p.road?`<div class="notice"><b>${escapeHtml(REGION_LABEL[p.road.region]||p.road.region)}・走破区間 約${p.road.length} km</b>${p.road.ref?' ／ 道路番号 '+escapeHtml(p.road.ref):''}<br>入口 → 中間地点1 → 中間地点2 → 出口（${p.road.reversed?'逆方向':'登録順'}）<br>${precise?'二輪用経路APIと登録形状を照合済み（道路の完全一致ではありません）':'高速抽選：入口までの距離・時間は概算。'}<br>${p.road.notice?escapeHtml(p.road.notice)+'<br>':''}<small>${p.road.nameRegistered===false?'名称による規制照合は不可。保存データのアクセス属性と既知規制候補の形状を照合しました。':'既知規制の名称・番号による照合済み。'}最新の通行規制・路面・車種別制限は保証しません。<a style="color:#e2cb98" target="_blank" rel="noopener" href="https://www.jmpsa.or.jp/society/roadinfo/">二輪車通行規制情報</a>で確認し、現地標識を優先してください。Googleマップの再計算で経由点・道順が変わる場合があります。</small></div>`:["road","winding"].includes(p.cat)?`<div class="notice">代表地点への案内のみ（走破ルート未登録）</div>`:""}<div id="restPanel" aria-live="polite"></div><div class="notice">${p.approx?'地域の代表座標からの推定です。誤差が大きい場合があります。':''} ${destinationMode(p)==='name'?'施設名で検索します。営業状況・所在地を確認してから経路を開始してください。距離・時間は旧登録座標を基準とした目安です。':'観光資源の座標は駐車場とは限りません。'}営業・通行・離島への到達可否は事前に確認してください。 Googleマップの経路は異なる場合があります。</div>`;try{saveHistory(p.historyKey||p.name)}catch{}return url}
+function show(p,o,h,precise){tourResultIndex.clear();$('resultBody').classList.remove('empty');const url=mapUrl(o,p,h),measured=precise||p.quickVerified;$('resultBody').innerHTML=`<div class="result-kicker">DESTINATION LOCKED / ${precise?'PRECISION':'QUICK'}</div><h3 class="dest-title">${escapeHtml(p.name)}</h3><div class="chips"><span class="chip">${CATEGORY_NAMES[p.cat]}</span>${oddGroupOf(p)?`<span class="chip">${escapeHtml(ODD_LABELS[oddGroupOf(p)]||"変わり種")}</span>`:""}${oddGroupOf(p)&&p.approx?`<span class="chip">地域/近隣概算</span>`:""}${p.featured?`<span class="chip">特別推薦グルメ</span>`:""}<span class="chip">${h?'高速道路優先':'高速回避指定'}</span>${p.road?.nameRegistered===false?'<span class="chip">名称未登録</span>':''}</div><div class="stats"><div class="stat"><b>${Math.round(p.km)} km</b><span>片道${measured?'経路':'推定'}距離</span></div><div class="stat"><b>${Math.round(p.mins)} 分</b><span>片道所要時間目安</span></div></div>${highwayStatusPanel(h,p.highwayInfo)}<div id="restMapStatus" class="hint" role="status"></div><a id="directMap" data-default-url="${escapeHtml(url)}" data-default-label="Googleマップで経路を開く（${h?'高速優先':'高速回避'}） ↗" class="mapbtn" href="${escapeHtml(url)}" target="_blank" rel="noopener">Googleマップで経路を開く（${h?'高速優先':'高速回避'}） ↗</a><div id="restMapOptions" hidden><button type="button" id="restRetry" hidden onclick="retryRestPlan()">休憩地点を再検索</button><a id="skipRestMap" target="_blank" rel="noopener" href="${escapeHtml(url)}">休憩なしで開く ↗</a></div><div id="restFallback"></div>${tourMemoryActions(p)}${localFoodPanel(p)}${oddInfoPanel(p)}${p.road?`<div class="notice"><b>${escapeHtml(REGION_LABEL[p.road.region]||p.road.region)}・走破区間 約${p.road.length} km</b>${p.road.ref?' ／ 道路番号 '+escapeHtml(p.road.ref):''}<br>入口 → 中間地点1 → 中間地点2 → 出口（${p.road.reversed?'逆方向':'登録順'}）<br>${precise?'二輪用経路APIと登録形状を照合済み（道路の完全一致ではありません）':'高速抽選：入口までの距離・時間は概算。'}<br>${p.road.notice?escapeHtml(p.road.notice)+'<br>':''}<small>${p.road.nameRegistered===false?'名称による規制照合は不可。保存データのアクセス属性と既知規制候補の形状を照合しました。':'既知規制の名称・番号による照合済み。'}最新の通行規制・路面・車種別制限は保証しません。<a style="color:#e2cb98" target="_blank" rel="noopener" href="https://www.jmpsa.or.jp/society/roadinfo/">二輪車通行規制情報</a>で確認し、現地標識を優先してください。Googleマップの再計算で経由点・道順が変わる場合があります。</small></div>`:["road","winding"].includes(p.cat)?`<div class="notice">代表地点への案内のみ（走破ルート未登録）</div>`:""}<div id="restPanel" aria-live="polite"></div><div class="notice">${p.approx?'地域の代表座標からの推定です。誤差が大きい場合があります。':''} ${destinationMode(p)==='name'?'施設名で検索します。営業状況・所在地を確認してから経路を開始してください。距離・時間は旧登録座標を基準とした目安です。':'観光資源の座標は駐車場とは限りません。'}営業・通行・離島への到達可否は事前に確認してください。 Googleマップの経路は異なる場合があります。</div>`;try{saveHistory(p.historyKey||p.name)}catch{}return url}
 
 function categoryScene(p){return ['road','winding'].includes(p.cat)?'road':oddGroupOf(p)?'rare':['nature','water','park','photo','dam','waterfall'].includes(p.cat)?'scenic':['odd','heritage'].includes(p.cat)?'rare':'result'}
 function weatherRisk(w){if(!w||![w.temperature_2m,w.precipitation,w.weather_code,w.wind_gusts_10m].every(Number.isFinite))return 'unknown';return w.temperature_2m<=2||w.precipitation>0||w.weather_code>=45||w.wind_gusts_10m>=40?'caution':'normal'}
@@ -1188,7 +1224,7 @@ function loopLocations(o,plan){
 }
 async function getLoopRoute(o,plan,h,timeout=15000){
  const {locations,groups}=loopLocations(o,plan);
- const payload={locations,costing:'motorcycle',costing_options:{motorcycle:{use_highways:h?1:0}},units:'kilometers',directions_options:{units:'kilometers'}};
+ const payload={locations,costing:'motorcycle',costing_options:{motorcycle:{use_highways:h?1:0,...(h?{use_tolls:1}:{})}},units:'kilometers',directions_options:{units:'kilometers'}};
  const j=await request('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(payload)),{},timeout),trip=j.trip;
  if(!trip?.legs||trip.legs.length!==locations.length-1)throw Error('全区間の経路を照合できません');
  if(!h&&!trip.legs.every(l=>l.summary?.has_highway!==true&&!l.maneuvers?.some(m=>m.highway===true)&&(l.summary?.has_highway===false||l.maneuvers?.length&&l.maneuvers.every(m=>m.highway===false))))throw Error('高速道路不使用を確認できません');
@@ -1197,7 +1233,7 @@ async function getLoopRoute(o,plan,h,timeout=15000){
   if(g.road&&!shapeMatches(g.road,section))throw Error('登録したツーリングロードの形状と一致しません');
   const km=section.reduce((a,l)=>a+l.summary?.length,0),mins=section.reduce((a,l)=>a+l.summary?.time/60,0);
   if(!Number.isFinite(km)||km<0||!Number.isFinite(mins)||mins<0)throw Error('区間距離・時間を取得できません');
-  return {...plan.legs[i],km,mins};
+  return {...plan.legs[i],km,mins,highwayInfo:highwayRouteInfo(section)};
  });
  const shapes=trip.legs.map(l=>decodeShape(l.shape));
  if(shapes.some((shape,i)=>{
@@ -1207,7 +1243,7 @@ async function getLoopRoute(o,plan,h,timeout=15000){
  }))throw Error('立ち寄り地点・帰着地点と道路上の経路が離れすぎています');
  const geometry=shapes.flat();
  if(!routeLengths(geometry))throw Error('周遊経路の形状なし');
- return {...plan,legs,km:legs.reduce((a,l)=>a+l.km,0),mins:legs.reduce((a,l)=>a+l.mins,0),routeGeometry:geometry,precise:true};
+ return {...plan,legs,km:legs.reduce((a,l)=>a+l.km,0),mins:legs.reduce((a,l)=>a+l.mins,0),routeGeometry:geometry,precise:true,highwayInfo:highwayRouteInfo(trip.legs)};
 }
 function loopMapLinks(o,plan,h){
  let origin=o.lat+','+o.lon,prev=origin;const all=[],links=[];
@@ -1226,15 +1262,15 @@ function loopApproxGeometry(o,plan){
 }
 function showLoop(plan,o,h,target,time){
  tourResultIndex.clear();
- const maps=loopMapLinks(o,plan,h),mode=plan.precise?'PRECISION':'QUICK',e=escapeHtml;
+ const maps=loopMapLinks(o,plan,h),mode=plan.quickVerified?'QUICK / ROUTE CHECK':plan.precise?'PRECISION':'QUICK',e=escapeHtml;
  const rows=plan.legs.map((l,i)=>{
   const p=l.to,label=p?p.name:'出発地へ戻る',isMain=p&&p.historyKey===plan.mainKey;
   const info=p?.road?'<div class="hint">'+(p.road.nameRegistered===false?'名称未登録・一般道<br>':'')+'入口 → 経由1 → 経由2 → 出口／走破 '+Math.round(p.road.length)+' km'+(p.road.ref?'・道路番号 '+e(p.road.ref):'')+(p.road.notice?'／'+e(p.road.notice):'')+'<br>'+ (plan.precise?'登録形状照合済み（完全一致ではありません）':'登録形状・道路長を基準とする概算')+'</div>':p?'<div class="hint">'+e(CATEGORY_NAMES[p.cat]||p.cat)+(p.approx?'・地域代表座標':'')+'</div>':'';
-  return '<div class="loop-stop"><span class="loop-number">'+(p?i+1:'↩')+'</span><div class="loop-stop-body"><b>'+e(label)+'</b>'+(isMain?' <span class="chip">メイン</span>':'')+(p&&plan.lunch?.key===p.historyKey?' <span class="chip">昼食</span>':'')+info+(p&&plan.theme?'<div class="hint">'+e(themeReason(p,plan.theme))+'</div>':'')+themeStopSchedule(plan,i,p)+'<div class="hint">前の地点から '+Math.round(l.km)+' km / 約 '+Math.round(l.mins)+' 分</div><a class="mapbtn loop-leg-map" href="'+e(maps.links[i].url)+'" target="_blank" rel="noopener">'+(p?'この区間を開く':'帰路を開く')+' ↗</a>'+(p?tourMemoryActions(p)+localFoodPanel(p)+oddInfoPanel(p):'')+'</div></div>';
+  return '<div class="loop-stop"><span class="loop-number">'+(p?i+1:'↩')+'</span><div class="loop-stop-body"><b>'+e(label)+'</b>'+(isMain?' <span class="chip">メイン</span>':'')+(p&&plan.lunch?.key===p.historyKey?' <span class="chip">昼食</span>':'')+info+(p&&plan.theme?'<div class="hint">'+e(themeReason(p,plan.theme))+'</div>':'')+themeStopSchedule(plan,i,p)+'<div class="hint">前の地点から '+Math.round(l.km)+' km / 約 '+Math.round(l.mins)+' 分'+(h&&l.highwayInfo?' ／ '+(l.highwayInfo.state==='used'?'高速利用経路':l.highwayInfo.state==='none'?'一般道経路':'高速利用未確認'):'')+'</div><a class="mapbtn loop-leg-map" href="'+e(maps.links[i].url)+'" target="_blank" rel="noopener">'+(p?'この区間を開く':'帰路を開く')+' ↗</a>'+(p?tourMemoryActions(p)+localFoodPanel(p)+oddInfoPanel(p):'')+'</div></div>';
  }).join('');
  const targetLabel=time?(target/60)+'時間':target+'km',error=(loopMetric(plan,time)-target)/target*100;
  $('resultBody').classList.remove('empty');
- $('resultBody').innerHTML='<div class="result-kicker">'+(plan.theme?'THEME TOUR':'ROUND TRIP')+' / '+mode+'</div><h3 class="dest-title">'+(plan.theme?e(TOUR_THEMES[plan.theme.id].name):'周遊ルート')+'</h3><div class="chips"><span class="chip">'+plan.stops.length+'か所・出発地へ帰着</span><span class="chip">'+(h?'高速利用可':'高速回避指定')+'</span></div><div class="stats"><div class="stat"><b>'+Math.round(plan.km)+' km</b><span>合計'+(plan.precise?'経路':'推定')+'距離</span></div><div class="stat"><b>'+Math.round(plan.mins)+' 分</b><span>合計走行時間目安</span></div></div><div class="hint">希望 '+e(targetLabel)+' ／ 目安との差 '+(error>0?'+':'')+error.toFixed(1)+'%（食事・観光・休憩時間を含まない）</div>'+themeSummary(plan)+lunchResultNotice(plan)+
+ $('resultBody').innerHTML='<div class="result-kicker">'+(plan.theme?'THEME TOUR':'ROUND TRIP')+' / '+mode+'</div><h3 class="dest-title">'+(plan.theme?e(TOUR_THEMES[plan.theme.id].name):'周遊ルート')+'</h3><div class="chips"><span class="chip">'+plan.stops.length+'か所・出発地へ帰着</span><span class="chip">'+(h?'高速道路優先':'高速回避指定')+'</span></div>'+highwayStatusPanel(h,plan.highwayInfo)+'<div class="stats"><div class="stat"><b>'+Math.round(plan.km)+' km</b><span>合計'+(plan.precise?'経路':'推定')+'距離</span></div><div class="stat"><b>'+Math.round(plan.mins)+' 分</b><span>合計走行時間目安</span></div></div><div class="hint">希望 '+e(targetLabel)+' ／ 目安との差 '+(error>0?'+':'')+error.toFixed(1)+'%（食事・観光・休憩時間を含まない）</div>'+themeSummary(plan)+lunchResultNotice(plan)+
  (maps.full?'<a id="loopFullMap" class="mapbtn" target="_blank" rel="noopener" href="'+e(maps.full)+'">全周遊ルートをGoogleマップで開く ↗</a><div class="hint">Googleマップで全経由地と帰着先を確認してください。</div>':'<div class="notice">経由地数が多いため、地図は区間ごとに開いてください。登録した道路の経由点を省略しません。</div>')+
  '<div class="loop-start"><b>出発地</b> '+e(o.name||'指定地点')+'</div>'+rows+
  '<div id="loopRestPanel" aria-live="polite"></div><div id="loopWeatherPanel"></div><div class="notice">'+(plan.precise?'二輪用経路APIで全区間を照合。':'高速抽選のため距離・時間は概算で、実道路の接続は未確認。')+'施設は名称、道路は座標でGoogleマップへ渡します。Googleマップは四輪用の経路を再計算するため、二輪規制・フェリー・通行・営業状況を確認し、現地標識を優先してください。同じ道を通らないことは保証しません。<a href="https://www.jmpsa.or.jp/society/roadinfo/" target="_blank" rel="noopener" style="color:#e2cb98">二輪車通行規制情報 ↗</a></div>';
@@ -1303,12 +1339,25 @@ async function findLoopTrip(o,h,cat,precise,target,time,gen,count,winding,theme=
     for(const r of batch)if(r.status==='fulfilled'){verified++;const p=r.value;
       if(Math.abs(loopMetric(p,time)-target)/target<=tol&&(p.lunch?lunchValid(p,lunchCfg,theme,count,target,time):(!theme||themeFits(p,theme,count))))matches.push(p);
     }
-    if(matches.length)break;
+    if(matches.length&&(!h||matches.some(p=>p.highwayInfo?.state==='used')))break;
    }
    if(matches.length)break;
   }
   if(!matches.length)throw Error('精密条件に一致する'+(theme?'テーマ旅程':'周遊経路')+'なし（全区間取得 '+verified+'/'+attempted+'）。希望条件を満たさない候補は除外しました。条件を変えるか、概算の高速抽選をお試しください。');
-  chosen=matches[Math.floor(Math.random()*matches.length)];
+  const preferred=preferHighwayMatches(matches,h);chosen=preferred[Math.floor(Math.random()*preferred.length)];
+ }
+ if(!precise&&h){
+  setLoading('周遊の高速道路利用を確認中…');
+  const group=lunchPlans.length?lunchPlans:candidates,options=[chosen],keys=new Set([chosen.stops.map(s=>s.historyKey).join('|')]);
+  for(const p of group){const key=p.stops.map(s=>s.historyKey).join('|');if(!keys.has(key)){keys.add(key);options.push(p)}if(options.length>=3)break}
+  const results=await Promise.allSettled(options.map(p=>getLoopRoute(o,p,true,6500)));
+  const fits=p=>Math.abs(loopMetric(p,time)-target)/target<=tol&&(p.lunch?lunchValid(p,lunchCfg,theme,count,target,time):(!theme||themeFits(p,theme,count)));
+  const preferred=results.filter(r=>r.status==='fulfilled'&&fits(r.value)&&r.value.highwayInfo?.state==='used').map(r=>r.value);
+  if(preferred.length)chosen={...preferred[Math.floor(Math.random()*preferred.length)],quickVerified:true};
+  else if(results[0].status==='fulfilled'){
+   const first=results[0].value;
+   chosen=fits(first)?{...first,quickVerified:true}:{...chosen,highwayInfo:first.highwayInfo};
+  }
  }
  if(lunchCfg&&!chosen.lunch){const existing=lunchFindExisting(chosen,lunchCfg);if(existing)chosen={...chosen,lunch:{key:existing.p.historyKey,added:false}};}
  const scheduleConfig=lunchCfg||theme;
@@ -1345,7 +1394,7 @@ function configureTripType(){
  update();
 }
 
-async function findDestination(){const btn=$('startBtn');if(btn.disabled)return;btn.disabled=true;const gen=beginPresentation();restContext=null;restRoutePromise=null;restDecision=null;restGeneration++;loopContext=null;loopRestGeneration++;try{if($('category').value==='review'&&$('tripType').value==='single'){await browseRoads();say('idle','走破候補の保留理由をご覧くださいませ。');return;}const v=+$('target').value,time=$('unit').value==='hours',h=$('highway').checked,precise=$('mode').value==='precise',cat=$('category').value,isTheme=$('tripType').value==='theme',loop=$('tripType').value==='loop'||isTheme,theme=isTheme?themeReadConfig():null,loopCount=Number($('loopCount').value),loopWinding=$('routeStyle').value==='winding';if(!Number.isFinite(v)||!Number.isFinite(time?v*60:v)||v<(time?.25:5))throw Error(time?'時間は0.25時間以上で入力してください。':'距離は5km以上で入力してください。');if(!$('origin').value.trim())throw Error('出発地を入力してください');const o=await geocode($('origin').value);const target=time?v*60:v,tol=time?.2:.15;if(loop){await findLoopTrip(o,h,cat,precise,target,time,gen,loopCount,loopWinding,theme,lunchReadConfig(theme));return;}let pool=buildPool(o,h,cat,precise);const delta=p=>Math.abs((time?p.mins:p.km)-target)/target;const hist=getHistory();let fresh=pool.filter(p=>!hist.includes(p.historyKey||p.name));if(!fresh.length)fresh=pool;let chosen;if(!precise){let matched=fresh.filter(p=>delta(p)<=tol);if(!matched.length)matched=pool.filter(p=>delta(p)<=tol);if(!matched.length)throw Error('推定条件に一致する候補がありません');chosen=pickMatched(matched,cat,$('routeStyle').value==='winding')}else{setLoading('経路を確認中…');const sorted=fresh.sort((a,b)=>delta(a)-delta(b));const candidates=cat==='all'?[...new Set([...new Set(sorted.map(p=>p.cat))].map(k=>sorted.find(p=>p.cat===k)).filter(p=>delta(p)<.6).concat(sorted))].slice(0,8):sorted.slice(0,8);const results=await Promise.allSettled(candidates.map(async p=>{const r=(await getRoute(o,p,h))[0];return {...p,km:r.distance/1000,mins:r.duration/60,bend:r.bend,routeGeometry:r.geometry.coordinates,roadProfile:r.roadProfile||null}}));const matched=results.filter(r=>r.status==='fulfilled').map(r=>r.value).filter(p=>delta(p)<=tol);if(!matched.length)throw Error('精密条件に一致する経路なし（経路取得 '+results.filter(r=>r.status==='fulfilled').length+'/'+candidates.length+'）。道路走破の形状・高速回避を確認できない場合は除外します。距離・時間を変えるか、概算の高速抽選をお試しください。');chosen=pickMatched(matched,cat,$('routeStyle').value==='winding')}const url=show(chosen,o,h,precise);const narration=announceDestination(chosen,precise);scrollTopPresentation();
+async function findDestination(){const btn=$('startBtn');if(btn.disabled)return;btn.disabled=true;const gen=beginPresentation();restContext=null;restRoutePromise=null;restDecision=null;restGeneration++;loopContext=null;loopRestGeneration++;try{if($('category').value==='review'&&$('tripType').value==='single'){await browseRoads();say('idle','走破候補の保留理由をご覧くださいませ。');return;}const v=+$('target').value,time=$('unit').value==='hours',h=$('highway').checked,precise=$('mode').value==='precise',cat=$('category').value,isTheme=$('tripType').value==='theme',loop=$('tripType').value==='loop'||isTheme,theme=isTheme?themeReadConfig():null,loopCount=Number($('loopCount').value),loopWinding=$('routeStyle').value==='winding';if(!Number.isFinite(v)||!Number.isFinite(time?v*60:v)||v<(time?.25:5))throw Error(time?'時間は0.25時間以上で入力してください。':'距離は5km以上で入力してください。');if(!$('origin').value.trim())throw Error('出発地を入力してください');const o=await geocode($('origin').value);const target=time?v*60:v,tol=time?.2:.15;if(loop){await findLoopTrip(o,h,cat,precise,target,time,gen,loopCount,loopWinding,theme,lunchReadConfig(theme));return;}let pool=buildPool(o,h,cat,precise);const delta=p=>Math.abs((time?p.mins:p.km)-target)/target;const hist=getHistory();let fresh=pool.filter(p=>!hist.includes(p.historyKey||p.name));if(!fresh.length)fresh=pool;let chosen;if(!precise){let matched=fresh.filter(p=>delta(p)<=tol);if(!matched.length)matched=pool.filter(p=>delta(p)<=tol);if(!matched.length)throw Error('推定条件に一致する候補がありません');chosen=pickMatched(matched,cat,$('routeStyle').value==='winding');if(h){setLoading('高速道路を含む経路を確認中…');chosen=await quickHighwayCandidate(o,chosen,matched,delta,tol,cat,$('routeStyle').value==='winding')}}else{setLoading('経路を確認中…');const sorted=fresh.sort((a,b)=>delta(a)-delta(b));const candidates=cat==='all'?[...new Set([...new Set(sorted.map(p=>p.cat))].map(k=>sorted.find(p=>p.cat===k)).filter(p=>delta(p)<.6).concat(sorted))].slice(0,8):sorted.slice(0,8);const results=await Promise.allSettled(candidates.map(async p=>{const r=(await getRoute(o,p,h))[0];return routeCandidate(p,r)}));const matched=results.filter(r=>r.status==='fulfilled').map(r=>r.value).filter(p=>delta(p)<=tol);if(!matched.length)throw Error('精密条件に一致する経路なし（経路取得 '+results.filter(r=>r.status==='fulfilled').length+'/'+candidates.length+'）。道路走破の形状・高速回避を確認できない場合は除外します。距離・時間を変えるか、概算の高速抽選をお試しください。');chosen=pickMatched(preferHighwayMatches(matched,h),cat,$('routeStyle').value==='winding')}const url=show(chosen,o,h,precise);const narration=announceDestination(chosen,precise||chosen.quickVerified);scrollTopPresentation();
  restContext={o,p:chosen,h,time,target};restRoutePromise=null;const weatherPromise=touringWeather(o,chosen);
  const ctx=restContext;const restPromise=refreshRest().catch(()=>restFailure(ctx));
  const [weather,rest]=await Promise.all([weatherPromise,restPromise]);showWeather(weather);
